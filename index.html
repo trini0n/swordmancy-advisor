@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Swordmancy Advisor — Arknights: Endfield</title>
+  <meta name="description" content="Real-time optimal play advisor for the Trial of Swordmancy daily event in Arknights: Endfield.">
+  <style>
+    /* ── Design tokens ────────────────────────────────────────────── */
+    :root {
+      --bg:          #0d1117;
+      --bg-card:     #161b22;
+      --bg-raised:   #1c2230;
+      --bg-input:    #10161f;
+      --border:      #2a3245;
+      --border-hi:   #3d4f6a;
+      --text:        #e2e8f0;
+      --text-dim:    #718096;
+      --text-muted:  #4a5568;
+      --accent:      #63b3ed;
+      --accent-dark: #2b6cb0;
+
+      --ev-stand:    #68d391;
+      --ev-draw:     #63b3ed;
+      --ev-reroll:   #f6ad55;
+      --ev-double:   #b794f4;
+
+      --radius:    8px;
+      --radius-sm: 5px;
+      --gap:       12px;
+      --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    /* ── Reset ────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: var(--font);
+      font-size: 14px;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: grid;
+      place-items: start center;
+    }
+
+    /* ── App shell ────────────────────────────────────────────────── */
+    .app {
+      width: 100%;
+      max-width: 920px;
+      padding: 16px;
+      display: grid;
+      gap: var(--gap);
+    }
+
+    /* ── Header ───────────────────────────────────────────────────── */
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header h1 { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+    .header .subtitle { font-size: 12px; color: var(--text-dim); margin-left: 2px; }
+    .header .optimal-ev {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--text-dim);
+      text-align: right;
+    }
+    .header .optimal-ev strong { color: var(--ev-stand); font-size: 13px; }
+
+    /* ── Main grid ────────────────────────────────────────────────── */
+    .main-grid {
+      display: grid;
+      grid-template-columns: 256px 1fr;
+      gap: var(--gap);
+      align-items: start;
+    }
+
+    /* ── Cards ────────────────────────────────────────────────────── */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+    .card-title {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+
+    /* ── Config ───────────────────────────────────────────────────── */
+    .config-grid { display: grid; gap: 7px; }
+    .config-section-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .config-divider { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+    .config-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 8px;
+    }
+    .config-label { font-size: 12px; color: var(--text-dim); }
+    .config-input {
+      width: 52px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      font-size: 13px;
+      font-family: var(--font);
+      text-align: center;
+      padding: 4px 6px;
+      transition: border-color 0.15s;
+    }
+    .config-input:focus { outline: none; border-color: var(--accent); }
+    .apply-btn {
+      width: 100%;
+      margin-top: 4px;
+      padding: 8px;
+      background: var(--accent-dark);
+      color: #fff;
+      border: 1px solid rgba(99,179,237,0.4);
+      border-radius: var(--radius-sm);
+      font-family: var(--font);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .apply-btn:hover { background: var(--accent); color: #0d1117; }
+    .apply-btn:disabled { opacity: 0.5; cursor: wait; }
+
+    /* ── Rewards reference ────────────────────────────────────────── */
+    .rewards-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr) 1fr;
+      gap: 3px;
+      margin-top: 2px;
+    }
+    .reward-cell {
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 2px;
+      text-align: center;
+      font-size: 10px;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .reward-cell .rc-score { color: var(--text-dim); margin-bottom: 2px; }
+    .reward-cell .rc-val   { color: var(--text); font-weight: 600; font-size: 9px; }
+    .reward-cell.active {
+      background: rgba(104,211,145,0.12);
+      border-color: var(--ev-stand);
+    }
+    .reward-cell.active .rc-score { color: var(--ev-stand); }
+    .reward-cell.active .rc-val   { color: var(--ev-stand); }
+    .reward-cell.bust {
+      opacity: 0.4;
+    }
+
+    /* ── How to use ───────────────────────────────────────────────── */
+    .how-to { font-size: 11px; color: var(--text-muted); line-height: 1.65; }
+    .how-to strong { color: var(--text-dim); }
+
+    /* ── Right column ─────────────────────────────────────────────── */
+    .right-col { display: grid; gap: var(--gap); }
+
+    /* ── Run progress bar ─────────────────────────────────────────── */
+    .run-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .run-label { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+    .run-pips {
+      display: flex;
+      gap: 5px;
+      flex: 1;
+    }
+    .run-pip {
+      height: 4px;
+      border-radius: 99px;
+      flex: 1;
+      background: var(--border);
+      transition: background 0.2s;
+    }
+    .run-pip.done   { background: var(--ev-stand); }
+    .run-pip.active { background: var(--accent); }
+
+    /* ── Status row ───────────────────────────────────────────────── */
+    .status-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: stretch;
+    }
+    .stat {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      min-width: 62px;
+    }
+    .stat-label { font-size: 9px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+    .stat-value { font-size: 19px; font-weight: 700; color: var(--text); line-height: 1; }
+    .stat-value.accent { color: var(--accent); }
+    .stat.doubled-active { border-color: var(--ev-double); background: rgba(183,148,244,0.07); }
+    .stat.doubled-active .stat-label { color: var(--ev-double); }
+    .stat.doubled-active .stat-value { color: var(--ev-double); }
+    .stat-total {
+      margin-left: auto;
+      min-width: 110px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 7px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+    }
+    .stat-total .stat-label { font-size: 9px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600; }
+    .stat-total .stat-value { font-size: 19px; font-weight: 700; color: var(--ev-stand); line-height: 1; }
+
+    /* ── Recommendation banner ────────────────────────────────────── */
+    .recommendation {
+      border-radius: var(--radius-sm);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border: 1px solid transparent;
+      transition: background 0.2s, border-color 0.2s;
+      min-height: 44px;
+    }
+    .recommendation.hidden { display: none; }
+    .rec-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-muted); }
+    .rec-action {
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      line-height: 1;
+    }
+    .rec-ev { font-size: 11px; color: var(--text-dim); margin-left: auto; }
+    .rec-ev strong { font-weight: 700; }
+
+    .recommendation.rec-stand  { background: rgba(104,211,145,0.08); border-color: rgba(104,211,145,0.3); }
+    .recommendation.rec-draw   { background: rgba(99,179,237,0.08);  border-color: rgba(99,179,237,0.3);  }
+    .recommendation.rec-reroll { background: rgba(246,173,85,0.08);  border-color: rgba(246,173,85,0.3);  }
+    .recommendation.rec-double { background: rgba(183,148,244,0.08); border-color: rgba(183,148,244,0.3); }
+
+    .recommendation.rec-stand  .rec-action { color: var(--ev-stand);  }
+    .recommendation.rec-draw   .rec-action { color: var(--ev-draw);   }
+    .recommendation.rec-reroll .rec-action { color: var(--ev-reroll); }
+    .recommendation.rec-double .rec-action { color: var(--ev-double); }
+
+    /* ── Deck tracker ─────────────────────────────────────────────── */
+    .deck-grid { display: flex; gap: 8px; }
+    .card-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 10px 0 8px;
+      flex: 1;
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, transform 0.1s, opacity 0.15s;
+      user-select: none;
+    }
+    .card-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: rgba(99,179,237,0.08);
+      transform: translateY(-2px);
+    }
+    .card-btn:active:not(:disabled) { transform: translateY(0); }
+    .card-btn:disabled { opacity: 0.25; cursor: not-allowed; transform: none; }
+    .card-btn .card-value  { font-size: 24px; font-weight: 800; color: var(--text); line-height: 1; }
+    .card-btn .card-count  { font-size: 10px; color: var(--text-dim); font-weight: 500; }
+    .card-btn .card-prob   { font-size: 9px;  color: var(--text-muted); }
+    .card-btn.last-drawn   { border-color: var(--accent); background: rgba(99,179,237,0.1); }
+
+    /* ── Hand ─────────────────────────────────────────────────────── */
+    .hand-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-height: 58px;
+    }
+    .hand-card {
+      width: 42px;
+      height: 56px;
+      background: var(--bg-raised);
+      border: 1px solid var(--border-hi);
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .hand-card.new { animation: cardpop 0.18s cubic-bezier(0.34,1.56,0.64,1); }
+    @keyframes cardpop {
+      from { transform: scale(0.65); opacity: 0.3; }
+      to   { transform: scale(1);    opacity: 1;   }
+    }
+    .hand-empty { color: var(--text-muted); font-size: 12px; }
+    .hand-meta { margin-left: auto; text-align: right; display: flex; flex-direction: column; gap: 2px; align-items: flex-end; }
+    .hand-score-val   { font-size: 26px; font-weight: 800; color: var(--text); line-height: 1; }
+    .hand-score-label { font-size: 9px;  color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.07em; }
+    .hand-reward-val  { font-size: 13px; font-weight: 700; color: var(--ev-stand); }
+    .doubled-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 99px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      background: rgba(183,148,244,0.12);
+      border: 1px solid rgba(183,148,244,0.4);
+      color: var(--ev-double);
+    }
+
+    /* ── EV panel ─────────────────────────────────────────────────── */
+    .ev-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .ev-card {
+      background: var(--bg-raised);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 8px 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      position: relative;
+      transition: border-color 0.15s, background 0.15s, opacity 0.15s;
+    }
+    .ev-card.best { border-color: var(--ev-color); background: rgba(var(--ev-rgb), 0.05); }
+    .ev-card.unavailable { opacity: 0.25; }
+    .ev-card .ev-action {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--ev-color);
+    }
+    .ev-card .ev-value { font-size: 16px; font-weight: 700; color: var(--ev-color); line-height: 1; }
+    .ev-card .ev-na    { font-size: 13px; color: var(--text-muted); }
+
+    .ev-stand  { --ev-color: var(--ev-stand);  --ev-rgb: 104,211,145; }
+    .ev-draw   { --ev-color: var(--ev-draw);   --ev-rgb: 99,179,237;  }
+    .ev-reroll { --ev-color: var(--ev-reroll); --ev-rgb: 246,173,85;  }
+    .ev-double { --ev-color: var(--ev-double); --ev-rgb: 183,148,244; }
+
+    /* ── Action buttons ───────────────────────────────────────────── */
+    .action-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .action-btn {
+      flex: 1;
+      min-width: 76px;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-raised);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, opacity 0.15s;
+    }
+    .action-btn:hover:not(:disabled) { border-color: var(--border-hi); background: #252d3d; }
+    .action-btn:disabled { opacity: 0.28; cursor: not-allowed; }
+    .action-btn.primary  { background: var(--accent-dark); border-color: rgba(99,179,237,0.5); }
+    .action-btn.primary:hover:not(:disabled) { background: var(--accent); color: #0d1117; }
+    .action-btn.warn { border-color: rgba(246,173,85,0.4); color: var(--ev-reroll); }
+    .action-btn.warn:hover:not(:disabled) { background: rgba(246,173,85,0.08); }
+    .action-btn.purple { border-color: rgba(183,148,244,0.4); color: var(--ev-double); }
+    .action-btn.purple:hover:not(:disabled) { background: rgba(183,148,244,0.08); }
+    .action-btn.muted { border-color: transparent; color: var(--text-muted); font-size: 11px; }
+    .action-btn.muted:hover:not(:disabled) { color: var(--text-dim); background: var(--bg-raised); }
+
+    /* ── Day total ────────────────────────────────────────────────── */
+    .day-total-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+    .day-total-label { font-size: 10px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; }
+    .day-total-value { font-size: 22px; font-weight: 800; color: var(--ev-stand); }
+
+    /* ── End screen ───────────────────────────────────────────────── */
+    .end-screen {
+      text-align: center;
+      padding: 24px 20px;
+      display: grid;
+      gap: 6px;
+      border-color: var(--ev-stand);
+    }
+    .end-title  { font-size: 12px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.1em; }
+    .end-total  { font-size: 44px; font-weight: 800; color: var(--ev-stand); letter-spacing: -0.02em; line-height: 1; }
+    .end-sub    { font-size: 12px; color: var(--text-muted); }
+
+    /* ── Loading ──────────────────────────────────────────────────── */
+    .loading-overlay {
+      position: fixed; inset: 0;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 100;
+      transition: opacity 0.3s;
+    }
+    .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 28px; height: 28px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .loading-text { font-size: 13px; color: var(--text-dim); }
+
+    /* ── Misc ─────────────────────────────────────────────────────── */
+    .spacer { height: 4px; }
+  </style>
+</head>
+<body>
+
+<div class="loading-overlay" id="loadingOverlay">
+  <div class="spinner"></div>
+  <div class="loading-text">Computing optimal strategy…</div>
+</div>
+
+<div class="app" id="appRoot" style="opacity:0; transition:opacity 0.25s;">
+
+  <!-- Header -->
+  <div class="header">
+    <h1>⚔️ Swordmancy Advisor</h1>
+    <span class="subtitle">Arknights: Endfield</span>
+    <div class="optimal-ev">
+      <div style="font-size:10px;color:var(--text-muted);margin-bottom:1px">Optimal daily EV</div>
+      <strong id="hdrOptimalEV">—</strong>
+    </div>
+  </div>
+
+  <div class="main-grid">
+
+    <!-- ── Left column ── -->
+    <div style="display:grid;gap:var(--gap)">
+
+      <!-- Config -->
+      <div class="card">
+        <div class="card-title">Configuration</div>
+        <div class="config-grid">
+          <div class="config-section-label">Card Pool</div>
+          <div class="config-row"><span class="config-label">Value 1</span><input class="config-input" id="cfg-d1" type="number" min="0" max="30" value="5"></div>
+          <div class="config-row"><span class="config-label">Value 2</span><input class="config-input" id="cfg-d2" type="number" min="0" max="30" value="5"></div>
+          <div class="config-row"><span class="config-label">Value 3</span><input class="config-input" id="cfg-d3" type="number" min="0" max="30" value="5"></div>
+          <div class="config-row"><span class="config-label">Value 4</span><input class="config-input" id="cfg-d4" type="number" min="0" max="30" value="8"></div>
+          <div class="config-row"><span class="config-label">Value 5</span><input class="config-input" id="cfg-d5" type="number" min="0" max="30" value="7"></div>
+          <hr class="config-divider">
+          <div class="config-section-label">Starting Resources</div>
+          <div class="config-row"><span class="config-label">Runs / day</span><input class="config-input" id="cfg-runs"    type="number" min="1" max="10" value="3"></div>
+          <div class="config-row"><span class="config-label">Rerolls</span>    <input class="config-input" id="cfg-rerolls" type="number" min="0" max="10" value="3"></div>
+          <div class="config-row"><span class="config-label">Doubles</span>    <input class="config-input" id="cfg-doubles" type="number" min="0" max="10" value="2"></div>
+          <button class="apply-btn" id="applyConfigBtn" onclick="applyConfig()">Apply &amp; Recalculate</button>
+        </div>
+      </div>
+
+      <!-- Rewards reference -->
+      <div class="card">
+        <div class="card-title">Score → Reward</div>
+        <div class="rewards-grid" id="rewardsGrid">
+          <!-- populated by JS -->
+        </div>
+        <div style="margin-top:6px;font-size:9px;color:var(--text-muted)">Score = hand sum % 11. Highlighted = current score.</div>
+      </div>
+
+      <!-- How to use -->
+      <div class="card">
+        <div class="card-title">How to Use</div>
+        <div class="how-to">
+          <strong>1.</strong> Set card pool &amp; resources, hit Apply.<br>
+          <strong>2.</strong> Click cards as you draw them in-game.<br>
+          <strong>3.</strong> Follow the bold recommendation.<br>
+          <strong>Stand / Reroll / Double</strong> confirm game actions. <strong>Reset Run</strong> corrects misclicks (free).
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Right column ── -->
+    <div class="right-col">
+
+      <!-- Run progress -->
+      <div class="card" style="padding:10px 14px;">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div class="run-bar" style="flex:1;min-width:160px;">
+            <span class="run-label" id="runLabel">Run 1 of 3</span>
+            <div class="run-pips" id="runPips"></div>
+          </div>
+          <div class="status-bar" style="margin:0;flex-wrap:nowrap;">
+            <div class="stat"><span class="stat-label">Rerolls</span><span class="stat-value" id="stat-rerolls">3</span></div>
+            <div class="stat"><span class="stat-label">Doubles</span><span class="stat-value" id="stat-doubles">2</span></div>
+            <div class="stat" id="stat-doubled-box"><span class="stat-label">Mult</span><span class="stat-value" id="stat-doubled">×1</span></div>
+          </div>
+          <div class="stat-total">
+            <span class="stat-label">Day Total</span>
+            <span class="stat-value" id="stat-total">0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recommendation banner -->
+      <div class="recommendation hidden" id="recBanner">
+        <span class="rec-label">→</span>
+        <span class="rec-action" id="recAction">Draw</span>
+        <span class="rec-ev" id="recEV"></span>
+      </div>
+
+      <!-- Deck tracker -->
+      <div class="card">
+        <div class="card-title">Deck Tracker — click a card when you draw it</div>
+        <div class="deck-grid" id="deckGrid"></div>
+      </div>
+
+      <!-- Hand -->
+      <div class="card">
+        <div class="card-title">Current Hand</div>
+        <div class="hand-row" id="handArea">
+          <span class="hand-empty">Draw your first card above to begin</span>
+        </div>
+        <div class="spacer"></div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:22px;">
+          <div id="doubledBadge" style="display:none" class="doubled-badge">✕2 DOUBLED</div>
+        </div>
+      </div>
+
+      <!-- EV breakdown -->
+      <div class="card">
+        <div class="card-title">Expected Value Breakdown</div>
+        <div class="ev-grid">
+          <div class="ev-card ev-stand"  id="ev-stand">  <div class="ev-action">Stand</div>  <div class="ev-value" id="ev-stand-val">—</div></div>
+          <div class="ev-card ev-draw"   id="ev-draw">   <div class="ev-action">Draw</div>   <div class="ev-value" id="ev-draw-val">—</div></div>
+          <div class="ev-card ev-reroll" id="ev-reroll"> <div class="ev-action">Reroll</div> <div class="ev-value" id="ev-reroll-val">—</div></div>
+          <div class="ev-card ev-double" id="ev-double"> <div class="ev-action">Double</div> <div class="ev-value" id="ev-double-val">—</div></div>
+        </div>
+      </div>
+
+      <!-- Action buttons -->
+      <div class="action-row" id="actionRow">
+        <button class="action-btn primary" id="btn-stand"  onclick="doStand()"    disabled>Stand</button>
+        <button class="action-btn warn"    id="btn-reroll" onclick="doReroll()"   disabled>Reroll</button>
+        <button class="action-btn purple"  id="btn-double" onclick="doDouble()"   disabled>Use Double</button>
+        <button class="action-btn muted"   id="btn-reset"  onclick="doResetRun()">Reset Run</button>
+        <button class="action-btn primary" id="btn-newday" onclick="doNewDay()" style="display:none">New Day</button>
+      </div>
+
+      <!-- End screen -->
+      <div class="card end-screen" id="endScreen" style="display:none">
+        <div class="end-title">Day Complete</div>
+        <div class="end-total" id="endTotal">0</div>
+        <div class="end-sub">stock bills earned</div>
+      </div>
+
+    </div><!-- /right-col -->
+  </div><!-- /main-grid -->
+</div><!-- /app -->
+
+<!-- ── EV Engine (inlined) ── -->
+<script>
+'use strict';
+const DEFAULT_DECK = [5, 5, 5, 8, 7];
+const REWARDS = [0, 1000, 2000, 4000, 7500, 12000, 20000, 36000, 60000, 100000, 160000];
+
+function makeState({ deck, hand = [], doubled = false, runsLeft = 3, rerolls = 3, doubles = 2 }) {
+  return { deck, hand, doubled, runsLeft, rerolls, doubles };
+}
+function defaultStartState(startDeck = DEFAULT_DECK, runsLeft = 3, rerolls = 3, doubles = 2) {
+  return makeState({ deck: [...startDeck], runsLeft, rerolls, doubles });
+}
+function stateKey(s) {
+  return `${s.deck.join(',')}|${s.hand.join(',')}|${s.doubled?1:0}|${s.runsLeft}|${s.rerolls}|${s.doubles}`;
+}
+function deckDraw(deck, v) { const d=[...deck]; d[v-1]--; return d; }
+function deckProbability(deck, v) {
+  const t = deck.reduce((s,n)=>s+n,0);
+  return t===0 ? 0 : deck[v-1]/t;
+}
+function handStockBills(hand) { return REWARDS[hand.reduce((s,n)=>s+n,0)%11]; }
+function stateRerolled(s, sd) {
+  return makeState({ deck:[...sd], hand:[], doubled:false, runsLeft:s.runsLeft,
+    rerolls:s.rerolls-1, doubles:s.doubles+(s.doubled?1:0) });
+}
+function stateNextRun(s, sd) {
+  return makeState({ deck:[...sd], hand:[], doubled:false, runsLeft:s.runsLeft-1,
+    rerolls:s.rerolls, doubles:s.doubles });
+}
+const _cache = new Map();
+function expectedStockBills(state, sd) {
+  if (state.runsLeft===0) return 0;
+  const key = stateKey(state);
+  if (_cache.has(key)) return _cache.get(key);
+  let v;
+  if (state.hand.length===0) {
+    v = _drawEV(state, sd);
+  } else if (state.hand.length===2 && !state.doubled) {
+    v = Math.max(_currentEV(state,sd), _drawEV(state,sd), _rerollEV(state,sd), _doubleEV(state,sd));
+  } else {
+    v = Math.max(_currentEV(state,sd), _drawEV(state,sd), _rerollEV(state,sd));
+  }
+  _cache.set(key, v);
+  return v;
+}
+function _currentEV(s, sd) {
+  return handStockBills(s.hand)*(s.doubled?2:1) + expectedStockBills(stateNextRun(s,sd), sd);
+}
+function _drawEV(s, sd) {
+  if (s.hand.length>=5) return -Infinity;
+  return [1,2,3,4,5].reduce((sum,card)=>{
+    const p = deckProbability(s.deck, card);
+    if (p===0) return sum;
+    return sum + expectedStockBills(makeState({...s,
+      deck:deckDraw(s.deck,card), hand:[...s.hand,card].sort((a,b)=>a-b)}), sd)*p;
+  }, 0);
+}
+function _rerollEV(s, sd) {
+  if (s.rerolls===0) return -Infinity;
+  return expectedStockBills(stateRerolled(s,sd), sd);
+}
+function _doubleEV(s, sd) {
+  if (s.doubles===0) return -Infinity;
+  return expectedStockBills(makeState({...s, doubled:true, doubles:s.doubles-1}), sd);
+}
+function computeEVs(state, sd) {
+  const stand  = state.hand.length>0 ? _currentEV(state,sd) : -Infinity;
+  const draw   = _drawEV(state, sd);
+  const reroll = _rerollEV(state, sd);
+  const dbl    = (state.hand.length===2 && !state.doubled) ? _doubleEV(state,sd) : -Infinity;
+  const evs = { stand, draw, reroll, double:dbl };
+  let bk=null, bv=-Infinity;
+  for (const [k,v] of Object.entries(evs)) { if (v>bv){bv=v;bk=k;} }
+  return { ...evs, best:bk };
+}
+function formatEV(ev) {
+  if (!isFinite(ev)||ev===-Infinity) return null;
+  return Math.round(ev).toLocaleString();
+}
+function prewarm(sd=DEFAULT_DECK, runsLeft=3, rerolls=3, doubles=2) {
+  _cache.clear();
+  expectedStockBills(defaultStartState(sd,runsLeft,rerolls,doubles), sd);
+}
+</script>
+
+<!-- ── App logic ── -->
+<script>
+'use strict';
+
+/* ── State ─────────────────────────────────────────────────────────── */
+let CFG = { startDeck:[...DEFAULT_DECK], runsLeft:3, rerolls:3, doubles:2 };
+let STATE       = null;
+let dayTotal    = 0;
+let dayDone     = false;
+let lastDrawn   = null;
+let totalRuns   = 3; // snapshot of CFG.runsLeft at day start
+
+/* ── Boot ──────────────────────────────────────────────────────────── */
+window.addEventListener('load', () => {
+  requestAnimationFrame(() => setTimeout(() => {
+    prewarm(CFG.startDeck, CFG.runsLeft, CFG.rerolls, CFG.doubles);
+    buildRewardsGrid();
+    initDay();
+    const ol = document.getElementById('loadingOverlay');
+    ol.classList.add('hidden');
+    setTimeout(() => ol.style.display='none', 350);
+    document.getElementById('appRoot').style.opacity = '1';
+  }, 0));
+});
+
+/* ── Config ────────────────────────────────────────────────────────── */
+function readConfig() {
+  const n = id => Math.max(0, parseInt(document.getElementById(id).value)||0);
+  return {
+    startDeck: [n('cfg-d1'),n('cfg-d2'),n('cfg-d3'),n('cfg-d4'),n('cfg-d5')],
+    runsLeft:  Math.max(1, n('cfg-runs')),
+    rerolls:   n('cfg-rerolls'),
+    doubles:   n('cfg-doubles'),
+  };
+}
+
+function applyConfig() {
+  const btn = document.getElementById('applyConfigBtn');
+  btn.disabled = true; btn.textContent = 'Recalculating…';
+  requestAnimationFrame(() => setTimeout(() => {
+    CFG = readConfig();
+    prewarm(CFG.startDeck, CFG.runsLeft, CFG.rerolls, CFG.doubles);
+    buildRewardsGrid();
+    initDay();
+    btn.textContent = 'Apply & Recalculate'; btn.disabled = false;
+  }, 0));
+}
+
+/* ── Rewards grid ──────────────────────────────────────────────────── */
+function buildRewardsGrid() {
+  const grid = el('rewardsGrid');
+  const SCORE_LABELS = ['0','1','2','3','4','5','6','7','8','9','10'];
+  const SHORT = ['0','1k','2k','4k','7.5k','12k','20k','36k','60k','100k','160k'];
+  grid.innerHTML = '';
+  for (let score = 1; score <= 10; score++) {
+    const cell = document.createElement('div');
+    cell.className = 'reward-cell' + (score===0 ? ' bust' : '');
+    cell.dataset.score = score;
+    cell.innerHTML = `<div class="rc-score">${score}</div><div class="rc-val">${SHORT[score]}</div>`;
+    grid.appendChild(cell);
+  }
+  // Add score 0 last (bust — less prominent)
+  const bust = document.createElement('div');
+  bust.className = 'reward-cell bust'; bust.dataset.score = 0;
+  bust.innerHTML = `<div class="rc-score">0</div><div class="rc-val">bust</div>`;
+  grid.appendChild(bust);
+}
+
+function highlightReward(hand) {
+  const cells = document.querySelectorAll('.reward-cell');
+  cells.forEach(c => c.classList.remove('active'));
+  if (hand.length === 0) return;
+  const score = hand.reduce((s,n)=>s+n,0) % 11;
+  const match = document.querySelector(`.reward-cell[data-score="${score}"]`);
+  if (match) match.classList.add('active');
+}
+
+/* ── Day / run lifecycle ───────────────────────────────────────────── */
+function initDay() {
+  dayTotal   = 0;
+  dayDone    = false;
+  lastDrawn  = null;
+  totalRuns  = CFG.runsLeft;
+  STATE      = defaultStartState(CFG.startDeck, CFG.runsLeft, CFG.rerolls, CFG.doubles);
+  el('endScreen').style.display  = 'none';
+  el('btn-newday').style.display = 'none';
+  // Show optimal EV in header
+  const optEV = expectedStockBills(STATE, CFG.startDeck);
+  el('hdrOptimalEV').textContent = Math.round(optEV).toLocaleString();
+  render();
+}
+
+function initRun() {
+  STATE = makeState({
+    deck:     [...CFG.startDeck],
+    hand:     [],
+    doubled:  false,
+    runsLeft: STATE.runsLeft,
+    rerolls:  STATE.rerolls,
+    doubles:  STATE.doubles,
+  });
+  lastDrawn = null;
+  render();
+}
+
+/* ── Player actions ────────────────────────────────────────────────── */
+function drawCard(v) {
+  if (STATE.deck[v-1]<=0 || STATE.hand.length>=5 || dayDone) return;
+  STATE = makeState({ ...STATE, deck:deckDraw(STATE.deck,v),
+    hand:[...STATE.hand,v].sort((a,b)=>a-b) });
+  lastDrawn = v;
+  render();
+}
+
+function doStand() {
+  const payout = handStockBills(STATE.hand) * (STATE.doubled ? 2 : 1);
+  dayTotal += payout;
+  STATE = stateNextRun(STATE, CFG.startDeck);
+  lastDrawn = null;
+  if (STATE.runsLeft===0) dayDone = true;
+  render();
+}
+
+function doReroll() {
+  if (STATE.rerolls<=0) return;
+  STATE = stateRerolled(STATE, CFG.startDeck);
+  lastDrawn = null;
+  render();
+}
+
+function doDouble() {
+  if (STATE.hand.length!==2 || STATE.doubled || STATE.doubles<=0) return;
+  STATE = makeState({ ...STATE, doubled:true, doubles:STATE.doubles-1 });
+  render();
+}
+
+function doResetRun() { initRun(); }
+function doNewDay()   { initDay(); }
+
+/* ── Render ────────────────────────────────────────────────────────── */
+function render() {
+  renderProgress();
+  renderStatus();
+  renderDeck();
+  renderHand();
+  renderEVs();
+  renderActions();
+  renderEndScreen();
+  highlightReward(STATE.hand);
+}
+
+function renderProgress() {
+  const runsCompleted = totalRuns - STATE.runsLeft;
+  const isOnRun = STATE.hand.length > 0 || dayDone;
+
+  // Label: "Run 2 of 3" (current run number, 1-based)
+  const runNum = dayDone ? totalRuns : runsCompleted + 1;
+  el('runLabel').textContent = dayDone ? `All ${totalRuns} runs done` : `Run ${runNum} of ${totalRuns}`;
+
+  // Pips
+  const pips = el('runPips');
+  pips.innerHTML = '';
+  for (let i = 0; i < totalRuns; i++) {
+    const pip = document.createElement('div');
+    const done = i < runsCompleted;
+    const active = !dayDone && i === runsCompleted;
+    pip.className = 'run-pip' + (done ? ' done' : active ? ' active' : '');
+    pips.appendChild(pip);
+  }
+}
+
+function renderStatus() {
+  el('stat-rerolls').textContent = STATE.rerolls;
+  el('stat-doubles').textContent = STATE.doubles;
+
+  const box = el('stat-doubled-box');
+  const val = el('stat-doubled');
+  if (STATE.doubled) {
+    val.textContent = '×2';
+    box.classList.add('doubled-active');
+  } else {
+    val.textContent = '×1';
+    box.classList.remove('doubled-active');
+  }
+
+  el('stat-total').textContent = dayTotal.toLocaleString();
+}
+
+function renderDeck() {
+  const grid = el('deckGrid');
+  grid.innerHTML = '';
+  const deckTotal = STATE.deck.reduce((s,n)=>s+n,0);
+  const maxHand   = STATE.hand.length >= 5;
+
+  for (let v = 1; v <= 5; v++) {
+    const count = STATE.deck[v-1];
+    const prob  = deckTotal > 0 ? Math.round(count/deckTotal*100) : 0;
+    const btn   = document.createElement('button');
+    btn.className = 'card-btn' + (lastDrawn===v ? ' last-drawn' : '');
+    btn.disabled  = count<=0 || maxHand || dayDone;
+    btn.setAttribute('aria-label', `Draw card ${v} (${count} remaining, ${prob}% chance)`);
+    btn.innerHTML =
+      `<span class="card-value">${v}</span>` +
+      `<span class="card-count">${count} left</span>` +
+      `<span class="card-prob">${prob}%</span>`;
+    btn.addEventListener('click', () => drawCard(v));
+    grid.appendChild(btn);
+  }
+}
+
+function renderHand() {
+  const area = el('handArea');
+  const hand = STATE.hand;
+
+  if (hand.length === 0) {
+    area.innerHTML = '<span class="hand-empty">Draw your first card above to begin</span>';
+    el('doubledBadge').style.display = 'none';
+    return;
+  }
+
+  const isLast = i => i === hand.length-1 && lastDrawn !== null;
+  area.innerHTML =
+    hand.map((v,i) => `<div class="hand-card${isLast(i)?' new':''}">${v}</div>`).join('') +
+    `<div class="hand-meta">
+       <div class="hand-score-label">Score</div>
+       <div class="hand-score-val">${hand.reduce((s,n)=>s+n,0)%11}</div>
+       <div class="hand-reward-val">${(handStockBills(hand)*(STATE.doubled?2:1)).toLocaleString()} SB</div>
+     </div>`;
+
+  el('doubledBadge').style.display = STATE.doubled ? 'inline-flex' : 'none';
+}
+
+function renderEVs() {
+  // Clear all EVs if day done
+  if (dayDone) {
+    ['stand','draw','reroll','double'].forEach(a => setEVCard(a, null, false));
+    el('recBanner').classList.add('hidden');
+    return;
+  }
+
+  // Empty hand: must draw — only drawEV is meaningful
+  if (STATE.hand.length === 0) {
+    const dEV = formatEV(_drawEV(STATE, CFG.startDeck));
+    setEVCard('stand',  null, false);
+    setEVCard('draw',   dEV,  true);
+    setEVCard('reroll', null, false);
+    setEVCard('double', null, false);
+    showRec('draw', dEV);
+    return;
+  }
+
+  const evs = computeEVs(STATE, CFG.startDeck);
+  setEVCard('stand',  formatEV(evs.stand),  evs.best==='stand');
+  setEVCard('draw',   formatEV(evs.draw),   evs.best==='draw');
+  setEVCard('reroll', formatEV(evs.reroll), evs.best==='reroll');
+  setEVCard('double', formatEV(evs.double), evs.best==='double');
+  showRec(evs.best, formatEV(evs[evs.best==='double'?'double':evs.best]));
+}
+
+function setEVCard(action, fmtVal, isBest) {
+  const card  = el(`ev-${action}`);
+  const valEl = el(`ev-${action}-val`);
+
+  if (fmtVal === null) {
+    valEl.innerHTML = '<span class="ev-na">N/A</span>';
+    card.classList.remove('best');
+    card.classList.add('unavailable');
+  } else {
+    valEl.textContent = fmtVal;
+    card.classList.remove('unavailable');
+    if (isBest) card.classList.add('best');
+    else        card.classList.remove('best');
+  }
+}
+
+const ACTION_LABELS = {
+  stand: 'Stand', draw: 'Draw', reroll: 'Reroll', double: 'Use Double'
+};
+function showRec(action, evStr) {
+  const banner = el('recBanner');
+  if (!action) { banner.classList.add('hidden'); return; }
+  banner.className = `recommendation rec-${action}`;
+  el('recAction').textContent = ACTION_LABELS[action] || action;
+  el('recEV').innerHTML = evStr ? `EV <strong>${evStr}</strong>` : '';
+}
+
+function renderActions() {
+  const hasHand   = STATE.hand.length > 0;
+  const canReroll = STATE.rerolls > 0 && hasHand;
+  const canDouble = STATE.hand.length === 2 && !STATE.doubled && STATE.doubles > 0;
+
+  el('btn-stand').disabled  = !hasHand || dayDone;
+  el('btn-reroll').disabled = !canReroll || dayDone;
+  el('btn-double').disabled = !canDouble || dayDone;
+  el('btn-reset').style.display  = dayDone ? 'none' : '';
+  el('btn-newday').style.display = dayDone ? '' : 'none';
+}
+
+function renderEndScreen() {
+  const screen = el('endScreen');
+  if (dayDone) {
+    screen.style.display = '';
+    el('endTotal').textContent = dayTotal.toLocaleString();
+  } else {
+    screen.style.display = 'none';
+  }
+}
+
+/* ── Util ──────────────────────────────────────────────────────────── */
+function el(id) { return document.getElementById(id); }
+</script>
+
+</body>
+</html>
